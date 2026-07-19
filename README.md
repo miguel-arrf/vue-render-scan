@@ -113,6 +113,8 @@ Before the first automated release, configure npm trusted publishing for this pa
 
 ## Notes
 
+When the Nuxt module resolves `enabled: false`, it does not add the scanner's client plugin to the application build.
+
 This package uses Vue lifecycle hooks through a global mixin. It reports component updates that Vue exposes through `beforeUpdate` and `updated`, then measures the elapsed wall-clock time around that component lifecycle pair. That is useful for finding noisy redraws, but it is not a replacement for Vue Devtools flamegraphs or browser performance traces.
 
 Install this before the root component mounts. It is dev-only by default and should stay disabled in production unless you explicitly need field diagnostics.

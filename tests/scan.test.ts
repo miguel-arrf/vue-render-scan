@@ -134,6 +134,20 @@ describe('scan', () => {
     expect(events[0]?.type).toBe('update')
   })
 
+  it('does not mount scanner UI while disabled', () => {
+    const fixture = mountFixture({ enabled: false })
+
+    expect(document.querySelector('#vue-render-scan-root')).toBeNull()
+
+    fixture.handle.setOptions({ enabled: true })
+
+    expect(document.querySelector('#vue-render-scan-root')).toBeInstanceOf(HTMLElement)
+
+    fixture.handle.setOptions({ enabled: false })
+
+    expect(document.querySelector('#vue-render-scan-root')).toBeNull()
+  })
+
   it('honors ignore filters and global report helpers', async () => {
     const events: VueScanRenderEvent[] = []
     const fixture = mountFixture({

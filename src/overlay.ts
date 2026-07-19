@@ -44,9 +44,14 @@ export function createOverlay(): VueScanOverlay {
   toolbar.style.padding = '8px 10px'
 
   root.appendChild(toolbar)
-  document.documentElement.appendChild(root)
 
   const boxes = new Set<HTMLElement>()
+
+  function mount() {
+    if (!root.isConnected) {
+      document.documentElement.appendChild(root)
+    }
+  }
 
   function clear() {
     for (const box of boxes) {
@@ -62,11 +67,13 @@ export function createOverlay(): VueScanOverlay {
   }
 
   function flash(event: VueScanRenderEvent, options: VueScanResolvedOptions) {
-    if (!options.showOverlay || !isInspectableElement(event.element)) return
+    if (!options.enabled || !options.showOverlay || !isInspectableElement(event.element)) return
 
     const rect = event.element.getBoundingClientRect()
 
     if (rect.width === 0 || rect.height === 0) return
+
+    mount()
 
     const box = document.createElement('div')
     box.style.position = 'fixed'
@@ -111,9 +118,17 @@ export function createOverlay(): VueScanOverlay {
   }
 
   function updateToolbar(stats: VueScanStats, options: VueScanResolvedOptions) {
+    if (!options.enabled) {
+      clear()
+      root.remove()
+      return
+    }
+
     toolbar.style.display = options.showToolbar ? 'flex' : 'none'
 
     if (!options.showToolbar) return
+
+    mount()
 
     const last = stats.lastEvent
     toolbar.textContent = last
