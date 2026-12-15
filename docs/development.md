@@ -39,6 +39,9 @@ Current coverage verifies:
 - `ignore` and `only` filters
 - `getStats()` and `getReport()`
 - handle-level `onRender()` listeners
+- ordered toolbar fields, position, auto-hide, independent labels and highlight lifetime
+- session reset, history limits, queued updates, scroll cleanup and app unmount
+- generated Nuxt module configuration in `tests/nuxt-module.test.ts`
 
 Run tests with:
 

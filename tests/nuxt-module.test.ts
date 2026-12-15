@@ -27,8 +27,19 @@ describe('Nuxt module', () => {
   })
 
   it('adds the client plugin when enabled', () => {
-    moduleDefinition.setup({ enabled: true })
+    moduleDefinition.setup({
+      enabled: true,
+      toolbar: { fields: ['count', 'component'], position: 'top-right', hideAfter: 500 },
+      overlay: { fields: [], duration: 250 },
+      accentColor: '#fafafa'
+    })
 
     expect(addPluginTemplate).toHaveBeenCalledOnce()
+    const source = addPluginTemplate.mock.calls[0][0].getContents()
+    expect(source).toContain('"fields":["count","component"]')
+    expect(source).toContain('"position":"top-right"')
+    expect(source).toContain('"hideAfter":500')
+    expect(source).toContain('"overlay":{"fields":[],"duration":250}')
+    expect(source).toContain('"accentColor":"#fafafa"')
   })
 })

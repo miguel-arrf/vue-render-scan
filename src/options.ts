@@ -8,6 +8,9 @@ import type {
 const isProduction = typeof process !== 'undefined' && process.env.NODE_ENV === 'production'
 
 export const defaultOptions: VueScanResolvedOptions = {
+  accentColor: '#79f58b',
+  toolbar: { fields: ['component', 'duration'], position: 'bottom-right', hideAfter: 0 },
+  overlay: { fields: ['component'], duration: 600 },
   enabled: !isProduction,
   includeMounts: false,
   log: false,
@@ -20,24 +23,36 @@ export const defaultOptions: VueScanResolvedOptions = {
 }
 
 export function resolveOptions(options: VueScanOptions = {}): VueScanResolvedOptions {
-  return {
-    ...defaultOptions,
-    ...options,
-    ignore: options.ignore ?? defaultOptions.ignore,
-    only: options.only ?? defaultOptions.only
-  }
+  return mergeOptions(defaultOptions, options)
 }
 
 export function mergeOptions(
   current: VueScanResolvedOptions,
   next: VueScanOptions
 ): VueScanResolvedOptions {
+  const toolbar = next.toolbar
+  const overlay = next.overlay
   return {
     ...current,
     ...next,
+    accentColor: next.accentColor ?? current.accentColor,
+    toolbar: {
+      fields: [...new Set(toolbar?.fields ?? current.toolbar.fields)],
+      position: toolbar?.position ?? current.toolbar.position,
+      hideAfter: nonNegative(toolbar?.hideAfter, current.toolbar.hideAfter)
+    },
+    overlay: {
+      fields: [...new Set(overlay?.fields ?? current.overlay.fields)],
+      duration: nonNegative(overlay?.duration, current.overlay.duration)
+    },
+    maxEvents: Math.floor(nonNegative(next.maxEvents, current.maxEvents)),
     ignore: next.ignore ?? current.ignore,
     only: next.only ?? current.only
   }
+}
+
+function nonNegative(value: number | undefined, fallback: number): number {
+  return value !== undefined && Number.isFinite(value) ? Math.max(0, value) : fallback
 }
 
 export function shouldTrackEvent(

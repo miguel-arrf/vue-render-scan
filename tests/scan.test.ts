@@ -1,15 +1,9 @@
-import { afterEach, describe, expect, it } from 'vitest'
-import {
-  createApp,
-  defineComponent,
-  h,
-  nextTick,
-  shallowRef,
-  type App as VueApp
-} from 'vue'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { createApp, defineComponent, h, nextTick, shallowRef, type App as VueApp } from 'vue'
 import {
   getReport,
   getStats,
+  reset,
   scan,
   setOptions,
   type VueScanHandle,
@@ -41,12 +35,157 @@ afterEach(() => {
   // state. Stop the scanner and unmount the app so events cannot leak between
   // tests through the active handle or DOM overlay.
   for (const fixture of mountedFixtures.splice(0)) {
-    fixture.app.unmount()
+    if (fixture.container.firstChild) fixture.app.unmount()
     fixture.handle.stop()
     fixture.container.remove()
   }
 
+  vi.useRealTimers()
   document.body.innerHTML = ''
+})
+
+describe('presentation and session controls', () => {
+  const toolbar = () => document.querySelector<HTMLElement>('[data-vue-scan="toolbar"]')
+  const box = () => document.querySelector<HTMLElement>('[data-vue-scan="highlight"]')
+
+  it('only shows the component and elapsed time after the first event', async () => {
+    const fixture = mountFixture({ only: ['TrackedChild'] })
+    expect(toolbar()?.textContent).toBe('')
+    await fixture.increment()
+    expect(toolbar()?.textContent).toMatch(/^TrackedChild\s*<?\d+\.\d ms$/)
+    expect(toolbar()?.textContent).not.toMatch(/Vue Render Scan|redraw|update/)
+  })
+
+  it('configures fields in order and preserves other options across patches', async () => {
+    const fixture = mountFixture({
+      only: ['TrackedChild'],
+      toolbar: { position: 'top-left', fields: ['count', 'type'] }
+    })
+    await fixture.increment()
+    expect(toolbar()?.textContent).toMatch(/^1 render\s*update$/)
+    fixture.handle.setOptions({ toolbar: { fields: ['component', 'count'] } })
+    await fixture.increment()
+    expect(toolbar()?.textContent).toMatch(/^TrackedChild\s*2 renders$/)
+    expect(toolbar()?.style.top).toBe('12px')
+    expect(toolbar()?.style.left).toBe('12px')
+    expect(fixture.handle.getOptions().toolbar.position).toBe('top-left')
+    fixture.handle.setOptions({ toolbar: { fields: [] } })
+    expect(toolbar()?.style.display).toBe('none')
+    fixture.handle.setOptions({ toolbar: { fields: ['type'] }, showToolbar: false })
+    expect(toolbar()?.style.display).toBe('none')
+  })
+
+  it('auto-hides and reappears after a subsequent event', async () => {
+    vi.useFakeTimers()
+    const fixture = mountFixture({ toolbar: { hideAfter: 800 } })
+    await fixture.increment()
+    expect(toolbar()?.style.display).toBe('flex')
+    vi.advanceTimersByTime(801)
+    expect(toolbar()?.style.display).toBe('none')
+    await fixture.increment()
+    expect(toolbar()?.style.display).toBe('flex')
+    fixture.handle.stop()
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('keeps one independently styled highlight per element and clears it on disable', async () => {
+    const fixture = mountFixture({
+      only: ['TrackedChild'],
+      accentColor: '#ff00aa',
+      overlay: { fields: ['type'], duration: 900 },
+      showToolbar: false
+    })
+    const child = fixture.container.querySelector('[data-testid="tracked-child"]')!
+    vi.spyOn(child, 'getBoundingClientRect').mockReturnValue(new DOMRect(30, 40, 100, 30))
+    await fixture.increment()
+    expect(box()?.textContent).toBe('update')
+    expect(box()?.style.borderColor).toBe('rgb(255, 0, 170)')
+    await fixture.increment()
+    expect(document.querySelectorAll('[data-vue-scan="highlight"]')).toHaveLength(1)
+    fixture.handle.setOptions({ overlay: { fields: [] } })
+    await fixture.increment()
+    expect(box()?.textContent).toBe('')
+    expect(fixture.handle.getOptions().overlay.duration).toBe(900)
+    fixture.handle.setOptions({ showOverlay: false })
+    expect(box()).toBeNull()
+  })
+
+  it('cancels a pending paint on global reset and isolates the next session', async () => {
+    const { handle, increment } = mountFixture({
+      onRender(event) {
+        if (event.componentName === 'RootFixture') reset()
+      }
+    })
+    await increment()
+    expect(handle.getReport()).toEqual([])
+    expect(toolbar()?.textContent).toBe('')
+    handle.setOptions({ only: ['TrackedChild'] })
+    await increment()
+    expect(handle.getStats().eventCount).toBe(1)
+    expect(toolbar()?.textContent).toContain('TrackedChild')
+    handle.stop()
+    expect(handle.getReport()[0]?.count).toBe(1)
+  })
+
+  it('expires highlights and clears them on scroll without losing counts', async () => {
+    vi.useFakeTimers()
+    const fixture = mountFixture({ only: ['TrackedChild'], overlay: { duration: 125 } })
+    const child = fixture.container.querySelector('[data-testid="tracked-child"]')!
+    vi.spyOn(child, 'getBoundingClientRect').mockReturnValue(new DOMRect(30, 40, 100, 30))
+    await fixture.increment()
+    expect(box()?.textContent).toBe('TrackedChild')
+    vi.advanceTimersByTime(126)
+    expect(box()).toBeNull()
+    await fixture.increment()
+    expect(box()).toBeTruthy()
+    window.dispatchEvent(new Event('scroll'))
+    expect(box()).toBeNull()
+    expect(fixture.handle.getStats().eventCount).toBe(2)
+  })
+
+  it('resets the session without detaching listeners or losing filters', async () => {
+    const fixture = mountFixture({ only: ['TrackedChild'] })
+    const callback = vi.fn()
+    fixture.handle.onRender('TrackedChild', callback)
+    await fixture.increment()
+    fixture.handle.reset()
+    expect(fixture.handle.getStats()).toEqual({ eventCount: 0, lastEvent: null, enabled: true })
+    expect(fixture.handle.getReport()).toEqual([])
+    expect(toolbar()?.textContent).toBe('')
+    await fixture.increment()
+    expect(callback).toHaveBeenCalledTimes(2)
+    expect(fixture.handle.getStats().eventCount).toBe(1)
+  })
+
+  it('trims reports immediately, independently of the session total', async () => {
+    const { handle, increment } = mountFixture({ only: ['TrackedChild'] })
+    await increment()
+    await increment()
+    handle.setOptions({ maxEvents: 1 })
+    expect(handle.getReport()[0]?.count).toBe(1)
+    handle.setOptions({ maxEvents: 0 })
+    expect(handle.getReport()).toEqual([])
+    expect(handle.getStats().eventCount).toBe(2)
+  })
+
+  it('does not reattach the toolbar when stopped during a batch', async () => {
+    const { handle, increment } = mountFixture({
+      onRender(event) {
+        if (event.componentName === 'RootFixture') handle.stop()
+      }
+    })
+    await increment()
+    expect(document.querySelector('#vue-render-scan-root')).toBeNull()
+    expect(handle.getStats().enabled).toBe(false)
+  })
+
+  it('cleans up the scanner when its app unmounts', async () => {
+    const fixture = mountFixture()
+    await fixture.increment()
+    fixture.app.unmount()
+    expect(document.querySelector('#vue-render-scan-root')).toBeNull()
+    expect(fixture.handle.getStats().enabled).toBe(false)
+  })
 })
 
 describe('scan', () => {
@@ -163,9 +302,9 @@ describe('scan', () => {
     // The root fixture can still update, but TrackedChild must be excluded from
     // both callback events and report entries while the ignore filter is active.
     expect(events.some((event) => event.componentName === 'TrackedChild')).toBe(false)
-    expect(
-      fixture.handle.getReport().some((entry) => entry.componentName === 'TrackedChild')
-    ).toBe(false)
+    expect(fixture.handle.getReport().some((entry) => entry.componentName === 'TrackedChild')).toBe(
+      false
+    )
 
     setOptions({
       ignore: [],
@@ -245,10 +384,7 @@ function mountFixture(options: VueScanOptions = {}): MountedFixture {
 
       expose({ increment })
 
-      return () => h('div', [
-        h(TrackedChild, { count: count.value }),
-        h(IgnoredChild)
-      ])
+      return () => h('div', [h(TrackedChild, { count: count.value }), h(IgnoredChild)])
     }
   })
 

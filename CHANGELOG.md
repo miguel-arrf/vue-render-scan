@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.2.0
+
+- Show the latest component and duration after the first render. Removed the persistent status text and made the count opt-in.
+- Choose fields and their order separately for the toolbar and highlight labels. Set the corner, idle timeout, highlight duration and accent color in Vue or Nuxt.
+- Use `reset()` or `handle.reset()` to start a new measurement without reloading. Reports retain only timing data and component names for the latest `maxEvents` renders.
+- Reuse highlights during rapid updates, clear stale positions on scroll or resize and remove the scanner on unmount. Stopping cancels queued paints and preserves the report.
+- The default accent is green. Set `accentColor: '#25f4ee'` for the previous cyan. Existing `showOverlay` and `showToolbar` options still work.
+
 ## 0.1.2
 
 - Linked the [demo and setup guide](https://scan.miguelferreira.tech/) from the README and npm homepage.

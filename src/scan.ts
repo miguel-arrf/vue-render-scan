@@ -1,4 +1,4 @@
-import type { App, ComponentCustomProperties, ComponentInternalInstance } from 'vue'
+import type { App, ComponentInternalInstance } from 'vue'
 import { getCurrentInstance, nextTick } from 'vue'
 import { getComponentElement, getComponentName } from './dom'
 import { createOverlay } from './overlay'
@@ -13,7 +13,7 @@ import type {
 } from './types'
 
 const handles = new WeakMap<App, VueScanHandle>()
-const startTimes = new WeakMap<ComponentInternalInstance, number>()
+type ReportSample = Pick<VueScanRenderEvent, 'componentName' | 'duration' | 'timestamp' | 'type'>
 let activeHandle: VueScanHandle | undefined
 
 export function scan(app: App, options: VueScanOptions = {}): VueScanHandle {
@@ -29,7 +29,11 @@ export function scan(app: App, options: VueScanOptions = {}): VueScanHandle {
   let stopped = false
   let eventCount = 0
   let lastEvent: VueScanRenderEvent | null = null
-  const events: VueScanRenderEvent[] = []
+  const startTimes = new WeakMap<ComponentInternalInstance, number>()
+  // Historical measurements must not retain entire component trees or DOM nodes.
+  const events: ReportSample[] = []
+  const pending = new Map<Element, VueScanRenderEvent>()
+  let queued = false
   const renderListeners = new Set<{
     callback: (event: VueScanRenderEvent) => void
     filter: VueScanComponentFilter
@@ -37,7 +41,7 @@ export function scan(app: App, options: VueScanOptions = {}): VueScanHandle {
   const overlay = createOverlay()
 
   const getStats = (): VueScanStats => ({
-    enabled: currentOptions.enabled,
+    enabled: !stopped && currentOptions.enabled,
     eventCount,
     lastEvent
   })
@@ -56,11 +60,26 @@ export function scan(app: App, options: VueScanOptions = {}): VueScanHandle {
       }
     },
     setOptions: (nextOptions) => {
+      if (stopped) return
       currentOptions = mergeOptions(currentOptions, nextOptions)
+      trimHistory()
+      if (!currentOptions.enabled || !currentOptions.showOverlay) pending.clear()
+      if (!currentOptions.enabled) queued = false
+      if (nextOptions.overlay || nextOptions.accentColor) overlay.clear()
+      overlay.updateToolbar(getStats(), currentOptions)
+    },
+    reset: () => {
+      if (stopped) return
+      clearSession()
       overlay.updateToolbar(getStats(), currentOptions)
     },
     stop: () => {
+      if (stopped) return
       stopped = true
+      queued = false
+      pending.clear()
+      lastEvent = null
+      renderListeners.clear()
       overlay.destroy()
       handles.delete(app)
 
@@ -75,22 +94,57 @@ export function scan(app: App, options: VueScanOptions = {}): VueScanHandle {
 
   app.mixin({
     beforeMount() {
-      markStart(getCurrentInstance())
+      if (currentOptions.includeMounts) markStart(getCurrentInstance())
     },
     mounted() {
-      trackLifecycle(getCurrentInstance(), 'mount')
+      if (currentOptions.includeMounts) trackLifecycle(getCurrentInstance(), 'mount')
     },
     beforeUpdate() {
       markStart(getCurrentInstance())
     },
     updated() {
       trackLifecycle(getCurrentInstance(), 'update')
+    },
+    unmounted() {
+      const instance = getCurrentInstance()
+      if (instance && !instance.parent) handle.stop()
     }
   })
 
   handles.set(app, handle)
   activeHandle = handle
   overlay.updateToolbar(getStats(), currentOptions)
+
+  function clearSession() {
+    queued = false
+    pending.clear()
+    events.length = 0
+    eventCount = 0
+    lastEvent = null
+    overlay.clear()
+  }
+
+  function trimHistory() {
+    const excess = events.length - currentOptions.maxEvents
+    if (excess > 0) events.splice(0, excess)
+  }
+
+  // Group a Vue flush into one toolbar write and one outline per element.
+  // Reports and callbacks still receive every render, including shared roots.
+  function queuePaint(event: VueScanRenderEvent) {
+    if (currentOptions.showOverlay && currentOptions.overlay.duration && event.element) {
+      pending.set(event.element, event)
+    }
+    if (queued || (!pending.size && !currentOptions.showToolbar)) return
+    queued = true
+    void nextTick(() => {
+      if (!queued || stopped || !currentOptions.enabled) return
+      queued = false
+      overlay.updateToolbar(getStats(), currentOptions)
+      for (const update of pending.values()) overlay.flash(update, currentOptions)
+      pending.clear()
+    })
+  }
 
   function markStart(instance: ComponentInternalInstance | null) {
     if (!instance || stopped || !currentOptions.enabled) return
@@ -102,7 +156,7 @@ export function scan(app: App, options: VueScanOptions = {}): VueScanHandle {
     instance: ComponentInternalInstance | null,
     type: VueScanRenderEvent['type']
   ) {
-    if (!instance || stopped) return
+    if (!instance || stopped || !currentOptions.enabled) return
 
     const start = startTimes.get(instance) ?? performance.now()
     const duration = performance.now() - start
@@ -112,11 +166,12 @@ export function scan(app: App, options: VueScanOptions = {}): VueScanHandle {
 
     eventCount += 1
     lastEvent = event
-    events.push(event)
-
-    if (events.length > currentOptions.maxEvents) {
-      events.splice(0, events.length - currentOptions.maxEvents)
+    if (currentOptions.maxEvents) {
+      const { componentName, timestamp } = event
+      events.push({ componentName, duration, timestamp, type })
+      trimHistory()
     }
+    queuePaint(event)
 
     currentOptions.onRender?.(event)
     notifyRenderListeners(renderListeners, event)
@@ -124,11 +179,6 @@ export function scan(app: App, options: VueScanOptions = {}): VueScanHandle {
     if (currentOptions.log) {
       console.debug('[vue-render-scan]', event)
     }
-
-    void nextTick(() => {
-      overlay.flash(event, currentOptions)
-      overlay.updateToolbar(getStats(), currentOptions)
-    })
   }
 
   return handle
@@ -150,6 +200,10 @@ export function getReport(): VueScanReportEntry[] {
 
 export function getStats(): VueScanStats | undefined {
   return activeHandle?.getStats()
+}
+
+export function reset() {
+  activeHandle?.reset()
 }
 
 export function setOptions(options: VueScanOptions) {
@@ -196,10 +250,7 @@ function notifyRenderListeners(
   }
 }
 
-function matchesRenderListener(
-  filter: VueScanComponentFilter,
-  event: VueScanRenderEvent
-): boolean {
+function matchesRenderListener(filter: VueScanComponentFilter, event: VueScanRenderEvent): boolean {
   if (typeof filter === 'string') {
     return event.componentName === filter
   }
@@ -211,7 +262,7 @@ function matchesRenderListener(
   return filter(event)
 }
 
-function buildReport(events: VueScanRenderEvent[]): VueScanReportEntry[] {
+function buildReport(events: ReportSample[]): VueScanReportEntry[] {
   const grouped = new Map<string, VueScanReportEntry>()
 
   for (const event of events) {

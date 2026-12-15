@@ -1,6 +1,6 @@
 # Vue Render Scan
 
-Visualize Vue component redraws while you develop. This is an early Vue/Nuxt equivalent of React Scan: it watches Vue component mount/update cycles and flashes the DOM bounds of components that redrew.
+See which Vue components re-render and how long each update takes. The scanner outlines each updated component and shows its name and duration in a small toolbar.
 
 [Try Vue Render Scan](https://scan.miguelferreira.tech/)
 
@@ -38,14 +38,44 @@ export default defineNuxtConfig({
 })
 ```
 
-## API
+## Configure the toolbar and highlights
+
+The toolbar appears on the first tracked render. By default it shows only the component name and duration. Add `count` for a running total or `type` to distinguish mounts from updates. Fields appear in the order you specify.
+
+Pass the same options to `VueScanPlugin`, the Nuxt `vueScan` config, or `scan(app, options)`.
 
 ```ts
-import { getReport, scan, setOptions } from 'vue-render-scan'
+const options = {
+  toolbar: {
+    fields: ['component', 'duration', 'count'],
+    position: 'bottom-left',
+    hideAfter: 2000
+  },
+  overlay: { fields: [], duration: 450 },
+  accentColor: '#79f58b'
+} as const
+```
+
+This example hides the toolbar after two seconds of inactivity and flashes an outline without a label. Set `showToolbar: false` to keep only highlights or `showOverlay: false` to keep only the toolbar. Turn both off to measure renders without drawing anything.
+
+| Setting | Default | Effect |
+| --- | --- | --- |
+| `toolbar.fields` | `['component', 'duration']` | Choose from `component`, `duration`, `count` and `type`. Use `[]` to hide the toolbar. |
+| `toolbar.position` | `'bottom-right'` | Also accepts `'bottom-left'`, `'top-right'` and `'top-left'`. |
+| `toolbar.hideAfter` | `0` | Milliseconds since the last render. Zero keeps the toolbar visible. |
+| `overlay.fields` | `['component']` | Same fields as the toolbar. Use `[]` to hide the label. |
+| `overlay.duration` | `600` | Highlight lifetime in milliseconds. Zero disables highlights. |
+| `accentColor` | `'#79f58b'` | CSS color for the outline, glow and duration text. |
+
+## API
+
+Install the scanner before mounting the app. Each handle belongs to one app. The standalone helpers use the most recently scanned app.
+
+```ts
+import { scan } from 'vue-render-scan'
 
 const handle = scan(app, {
-  enabled: true,
-  includeMounts: false,
+  enabled: import.meta.env.DEV,
   threshold: 1,
   ignore: [/RouterLink/],
   onRender(event) {
@@ -53,11 +83,18 @@ const handle = scan(app, {
   }
 })
 
-setOptions({ enabled: false })
-getReport()
-handle.getStats()
-handle.stop()
+app.mount('#app')
+
+// Change just the fields. All other toolbar settings stay in place.
+handle.setOptions({ toolbar: { fields: ['component', 'count'] } })
+
+// Start a fresh measurement, then inspect it after an interaction.
+handle.reset()
 ```
+
+`handle.getStats()` returns the session total and latest event. `handle.getReport()` groups recent events by component name, up to `maxEvents` across all components. Use `reset()` to clear both while keeping filters and listeners. `setOptions({ enabled: false })` pauses collection. `handle.stop()` ends tracking and removes the UI. Unmounting the app also stops tracking.
+
+The session count includes every render that passes the filters, including mounts if enabled. A single Vue update can affect several components. Times below 0.1 ms display as `<0.1 ms`. Callbacks and reports keep the unrounded measurements.
 
 ## Development
 
@@ -108,7 +145,7 @@ Before the first automated release, configure npm trusted publishing for this pa
 | `showToolbar` | `true` | Shows the floating status toolbar. |
 | `showOverlay` | `true` | Flashes component bounds after redraws. |
 | `threshold` | `0` | Minimum measured lifecycle duration in ms. |
-| `maxEvents` | `250` | Reserved for event history consumers. |
+| `maxEvents` | `250` | Maximum number of recent measurements included in the report. Set to zero for stats only. |
 | `ignore` | `[]` | Component name filters to suppress. |
 | `only` | `[]` | Component name filters to exclusively track. |
 | `onRender` | `undefined` | Callback for every tracked event. |
