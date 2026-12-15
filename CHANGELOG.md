@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.2
+
+- Linked the [demo and setup guide](https://scan.miguelferreira.tech/) from the README and npm homepage.
+
 ## 0.1.1 - 2026-07-19
 
 - Fixed `enabled: false` so the Nuxt module does not add its client plugin.

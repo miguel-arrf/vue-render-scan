@@ -2,6 +2,8 @@
 
 Visualize Vue component redraws while you develop. This is an early Vue/Nuxt equivalent of React Scan: it watches Vue component mount/update cycles and flashes the DOM bounds of components that redrew.
 
+[Try Vue Render Scan](https://scan.miguelferreira.tech/)
+
 ## Install
 
 ```sh

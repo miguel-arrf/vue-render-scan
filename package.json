@@ -1,11 +1,11 @@
 {
   "name": "vue-render-scan",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "Visualize Vue component rerenders in development.",
   "type": "module",
   "license": "MIT",
   "author": "Miguel Ferreira",
-  "homepage": "https://github.com/miguel-arrf/vue-render-scan#readme",
+  "homepage": "https://scan.miguelferreira.tech/",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/miguel-arrf/vue-render-scan.git"
